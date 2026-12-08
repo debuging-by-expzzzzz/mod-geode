@@ -2,6 +2,8 @@
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <algorithm>
 #include <array>
+#include <climits>
+#include <cmath>
 #include <set>
 #include <string>
 #include <vector>
@@ -12,82 +14,95 @@ namespace {
 
 constexpr int TAG_Z = 777;
 constexpr float CELL = 30.f;
+using Cells = std::set<std::pair<int,int>>;
 
-struct Chan  { int id; ccColor3B c; float op; bool blend; };
-// dirs: 1=top 2=bottom 4=left 8=right
-struct Layer { float t; int ch; int dirs; };
-struct Style {
-    std::vector<Chan> chans;
-    std::vector<Layer> layers;
-    bool panel = false;
-    int panelCh = 103;
-    float panelScale = 0.7f;
-    bool diamond = false;
-    int diamondCh = 104;
-};
+// ───────────── палитры (цветовые каналы) ─────────────
 
-Style makeStyle(int idx) {
-    Style s;
+struct Chan { int id; ccColor3B c; float op; bool blend; };
+struct Pal  { ccColor3B bg, block, accent; };
+
+std::vector<Chan> chansFor(int idx) {
+    std::vector<Chan> v;
     auto base = [&](ccColor3B bg, ccColor3B gr, ccColor3B ln, ccColor3B ob) {
-        s.chans.push_back({1000, bg, 1.f, false});
-        s.chans.push_back({1001, gr, 1.f, false});
-        s.chans.push_back({1009, gr, 1.f, false});
-        s.chans.push_back({1002, ln, 1.f, false});
-        s.chans.push_back({1004, ob, 1.f, false});
+        v.push_back({1000, bg, 1.f, false});
+        v.push_back({1001, gr, 1.f, false});
+        v.push_back({1009, gr, 1.f, false});
+        v.push_back({1002, ln, 1.f, false});
+        v.push_back({1004, ob, 1.f, false});
     };
     switch (idx) {
         default:
         case 0: // MODERN
             base({232,250,252}, {34,43,70}, {255,255,255}, {34,43,70});
-            s.chans.push_back({101, {74,88,128}, 1.f, false});
-            s.chans.push_back({102, {176,132,255}, 1.f, false});
-            s.chans.push_back({103, {26,33,56}, 1.f, false});
-            s.chans.push_back({104, {255,255,255}, 1.f, false});
-            s.panel = true; s.panelCh = 103; s.panelScale = 0.72f;
-            s.diamond = true; s.diamondCh = 104;
-            s.layers = { {4.f, 101, 14}, {4.f, 102, 1} };
+            v.push_back({101, {74,88,128}, 1.f, false});
+            v.push_back({102, {176,132,255}, 1.f, false});
+            v.push_back({103, {26,33,56}, 1.f, false});
+            v.push_back({104, {255,255,255}, 1.f, false});
             break;
         case 1: // GLOW
-            base({20,8,48}, {12,5,32}, {0,229,255}, {78,48,176});
-            s.chans.push_back({101, {255,255,255}, 1.f, false});
-            s.chans.push_back({102, {0,220,255}, 0.28f, true});
-            s.chans.push_back({104, {120,240,255}, 0.55f, true});
-            s.chans.push_back({105, {255,60,200}, 0.35f, true});
-            s.chans.push_back({106, {255,130,225}, 1.f, false});
-            s.chans.push_back({103, {110,70,230}, 0.35f, true});
-            s.panel = true; s.panelCh = 103; s.panelScale = 0.85f;
-            s.layers = { {14.f, 102, 13}, {7.f, 104, 13}, {14.f, 105, 2}, {3.f, 101, 13}, {3.f, 106, 2} };
+            base({20,8,48}, {12,5,32}, {0,229,255}, {70,40,150});
+            v.push_back({101, {255,255,255}, 1.f, false});
+            v.push_back({102, {0,220,255}, 0.10f, true});
+            v.push_back({104, {0,220,255}, 0.22f, true});
+            v.push_back({105, {0,220,255}, 0.45f, true});
+            v.push_back({106, {255,60,200}, 0.12f, true});
+            v.push_back({107, {255,60,200}, 0.28f, true});
+            v.push_back({108, {255,60,200}, 0.55f, true});
+            v.push_back({110, {170,130,255}, 0.30f, true});
+            v.push_back({111, {170,130,255}, 0.18f, true});
+            v.push_back({112, {170,130,255}, 0.08f, true});
+            v.push_back({113, {200,180,255}, 0.07f, true});
+            v.push_back({114, {255,255,255}, 0.25f, true});
             break;
         case 2: // MINIMALISM
             base({250,250,250}, {236,236,238}, {205,205,208}, {176,176,180});
-            s.chans.push_back({101, {150,150,155}, 1.f, false});
-            s.layers = { {2.f, 101, 15} };
+            v.push_back({101, {150,150,155}, 1.f, false});
+            v.push_back({102, {226,226,230}, 1.f, false});
+            v.push_back({103, {0,0,0}, 0.07f, true});
             break;
         case 3: // MINIMAL + GLOW
             base({12,12,14}, {18,18,20}, {200,225,255}, {64,64,74});
-            s.chans.push_back({101, {255,255,255}, 1.f, false});
-            s.chans.push_back({102, {120,200,255}, 0.35f, true});
-            s.layers = { {8.f, 102, 15}, {2.f, 101, 15} };
+            v.push_back({101, {255,255,255}, 1.f, false});
+            v.push_back({102, {120,200,255}, 0.12f, true});
+            v.push_back({104, {120,200,255}, 0.28f, true});
+            v.push_back({114, {255,255,255}, 0.22f, true});
             break;
     }
-    return s;
+    return v;
 }
 
-ccColor3B chanColor(Style const& s, int id, ccColor3B fallback) {
-    for (auto& c : s.chans) if (c.id == id) return c.c;
-    return fallback;
+Pal palFor(int idx) {
+    switch (idx) {
+        default:
+        case 0: return {{232,250,252}, {34,43,70}, {176,132,255}};
+        case 1: return {{20,8,48}, {70,40,150}, {0,229,255}};
+        case 2: return {{250,250,250}, {176,176,180}, {150,150,155}};
+        case 3: return {{12,12,14}, {64,64,74}, {120,200,255}};
+    }
 }
 
-void put(LevelEditorLayer* lel, float x, float y, float sx, float sy, int ch, float rot = 0.f) {
-    auto obj = lel->createObject(1, ccp(x, y), false);
-    if (!obj) return;
-    obj->updateCustomScaleX(sx);
-    obj->updateCustomScaleY(sy);
-    if (rot != 0.f) obj->setRotation(rot);
-    obj->m_zOrder = TAG_Z;
-    obj->m_isNoTouch = true;
-    if (obj->m_baseColor) obj->m_baseColor->m_colorID = ch;
-}
+// ───────────── рисование ─────────────
+
+struct Ctx {
+    LevelEditorLayer* lel;
+    int count = 0;
+    int cap = 12000; // защита от лагов
+
+    // x,y — центр; w,h — размер в юнитах; rot — градусы; back — на задний план
+    void rect(float x, float y, float w, float h, int ch, float rot = 0.f, bool back = false) {
+        if (count >= cap) return;
+        auto obj = lel->createObject(1, ccp(x, y), false);
+        if (!obj) return;
+        count++;
+        obj->updateCustomScaleX(w / CELL);
+        obj->updateCustomScaleY(h / CELL);
+        if (rot != 0.f) obj->setRotation(rot);
+        obj->m_zOrder = TAG_Z;
+        if (back) obj->m_zLayer = ZLayer::B4;
+        obj->m_isNoTouch = true;
+        if (obj->m_baseColor) obj->m_baseColor->m_colorID = ch;
+    }
+};
 
 std::vector<std::array<int,3>> mergeRuns(std::vector<std::pair<int,int>> pts) {
     std::sort(pts.begin(), pts.end());
@@ -101,6 +116,174 @@ std::vector<std::array<int,3>> mergeRuns(std::vector<std::pair<int,int>> pts) {
     }
     return runs;
 }
+
+// отрезки открытых граней: {фикс.координата, начало, длина}
+std::vector<std::array<int,3>> edgeRuns(Cells const& cells, int dx, int dy, bool horiz) {
+    std::vector<std::pair<int,int>> pts;
+    for (auto& c : cells) {
+        if (cells.count({c.first + dx, c.second + dy})) continue;
+        pts.push_back(horiz ? std::make_pair(c.second, c.first) : std::make_pair(c.first, c.second));
+    }
+    return mergeRuns(pts);
+}
+
+// линии вдоль открытых граней. mask: 1=верх 2=низ 4=лево 8=право
+// inset > 0 — внутрь блока, inset < 0 — наружу (для внешнего свечения)
+void outline(Ctx& c, Cells const& cells, float t, int ch, int mask, float inset = 0.f, bool back = false) {
+    struct D { int bit, dx, dy; bool h; };
+    static const D ds[4] = { {1,0,1,true}, {2,0,-1,true}, {4,-1,0,false}, {8,1,0,false} };
+    for (auto& d : ds) {
+        if (!(mask & d.bit)) continue;
+        for (auto& r : edgeRuns(cells, d.dx, d.dy, d.h)) {
+            float len = (float)r[2];
+            float mid = r[1] * CELL + len * CELL / 2.f;
+            float off = (CELL / 2.f - t / 2.f - inset) * (float)(d.h ? d.dy : d.dx);
+            float edge = r[0] * CELL + CELL / 2.f + off;
+            if (d.h) c.rect(mid, edge, len * CELL, t, ch, 0.f, back);
+            else     c.rect(edge, mid, t, len * CELL, ch, 0.f, back);
+        }
+    }
+}
+
+bool has(Cells const& cells, int x, int y) { return cells.count({x, y}) > 0; }
+
+// искры на внешних углах
+void sparks(Ctx& c, Cells const& cells, float size, float halo) {
+    for (auto& p : cells) {
+        if ((p.first * 31 + p.second * 17) & 1) continue;
+        bool t = !has(cells, p.first, p.second + 1), b = !has(cells, p.first, p.second - 1);
+        bool l = !has(cells, p.first - 1, p.second), r = !has(cells, p.first + 1, p.second);
+        auto at = [&](bool right, bool top) {
+            float x = p.first * CELL + (right ? CELL - 2.f : 2.f);
+            float y = p.second * CELL + (top ? CELL - 2.f : 2.f);
+            c.rect(x, y, halo, halo, 114, 45.f);
+            c.rect(x, y, size, size, 101, 45.f);
+        };
+        if (t && r) at(true, true);
+        if (t && l) at(false, true);
+        if (b && r) at(true, false);
+        if (b && l) at(false, false);
+    }
+}
+
+void extents(Cells const& cells, int& minX, int& maxX, int& minY, int& maxY) {
+    minX = minY = INT_MAX; maxX = maxY = INT_MIN;
+    for (auto& p : cells) {
+        minX = std::min(minX, p.first);  maxX = std::max(maxX, p.first);
+        minY = std::min(minY, p.second); maxY = std::max(maxY, p.second);
+    }
+}
+
+// диагональные световые лучи на заднем плане
+void beams(Ctx& c, Cells const& cells, int ch) {
+    int minX, maxX, minY, maxY; extents(cells, minX, maxX, minY, maxY);
+    float cy = (minY + maxY) / 2.f * CELL + CELL / 2.f;
+    float step = 210.f;
+    int k = 0;
+    for (float x = minX * CELL; x <= (maxX + 1) * CELL; x += step, k++) {
+        float w = 24.f + (k % 3) * 18.f;
+        c.rect(x, cy, w, 900.f, ch, 28.f + (k % 2) * 6.f, true);
+    }
+}
+
+// ───────────── стили ─────────────
+
+void drawModern(Ctx& c, Cells const& cells) {
+    // тёмные панели по строкам (между строками остаются зазоры, как на референсе)
+    {
+        std::vector<std::pair<int,int>> pts;
+        for (auto& p : cells) pts.push_back({p.second, p.first});
+        for (auto& r : mergeRuns(pts)) {
+            float cx = r[1] * CELL + r[2] * CELL / 2.f;
+            float cy = r[0] * CELL + CELL / 2.f;
+            c.rect(cx, cy, r[2] * CELL - 9.f, CELL - 6.f, 103);
+        }
+    }
+    outline(c, cells, 3.f, 101, 14);   // рамка
+    outline(c, cells, 4.f, 102, 1);    // сиреневый акцент сверху
+
+    for (auto& p : cells) {
+        float x = p.first * CELL + CELL / 2.f;
+        float y = p.second * CELL + CELL / 2.f;
+        // сегментные «таблички» вдоль верхней грани
+        if (!has(cells, p.first, p.second + 1)) {
+            float ty = p.second * CELL + CELL - 9.f;
+            c.rect(x - 7.f, ty, 12.f, 4.f, 101);
+            c.rect(x + 8.f, ty, 5.f, 4.f, 101);
+        }
+        // белые ромбы по центру платформ
+        bool mid = has(cells, p.first - 1, p.second) && has(cells, p.first + 1, p.second);
+        if (mid && ((p.first * 7 + p.second * 13) % 5) == 0) {
+            c.rect(x, y - 1.f, 11.f, 11.f, 104, 45.f);
+        }
+        // сиреневые уголки на верхних внешних углах
+        bool t = !has(cells, p.first, p.second + 1);
+        if (t && !has(cells, p.first + 1, p.second)) c.rect(x + 11.f, y + 11.f, 6.f, 6.f, 102);
+        if (t && !has(cells, p.first - 1, p.second)) c.rect(x - 11.f, y + 11.f, 6.f, 6.f, 102);
+    }
+}
+
+void drawGlow(Ctx& c, Cells const& cells) {
+    // внешнее и внутреннее свечение: бирюза сверху/по бокам, розовый снизу
+    outline(c, cells, 22.f, 102, 13, -7.f);
+    outline(c, cells, 14.f, 104, 13, -3.f);
+    outline(c, cells, 8.f,  105, 13, 0.f);
+    outline(c, cells, 22.f, 106, 2, -7.f);
+    outline(c, cells, 14.f, 107, 2, -3.f);
+    outline(c, cells, 8.f,  108, 2, 0.f);
+    // градиент внутри блока
+    for (int k = 0; k < 3; k++) {
+        outline(c, cells, 5.f, 110 + k, 1, 3.f + k * 5.f);
+        outline(c, cells, 5.f, 110 + k, 2, 3.f + k * 5.f);
+    }
+    outline(c, cells, 3.f, 101, 15);   // белое ядро
+    sparks(c, cells, 8.f, 24.f);
+    beams(c, cells, 113);
+}
+
+void drawMinimal(Ctx& c, Cells const& cells) {
+    int minX, maxX, minY, maxY; extents(cells, minX, maxX, minY, maxY);
+    float midY = (minY + maxY) / 2.f;
+
+    // колонки от платформ к потолку и полу (только если уровень достаточно высокий)
+    if (maxY - minY >= 3) {
+        for (auto& r : edgeRuns(cells, 0, 1, true)) {      // верх платформы -> вверх
+            if ((float)r[0] < midY) continue;
+            float y = r[0] * CELL + CELL;
+            float h = std::min((maxY + 8) * CELL - y, 360.f);
+            if (h < 12.f) continue;
+            float cx = r[1] * CELL + r[2] * CELL / 2.f;
+            c.rect(cx, y + h / 2.f, 16.f, h, 102, 0.f, true);
+        }
+        for (auto& r : edgeRuns(cells, 0, -1, true)) {     // низ платформы -> вниз до земли
+            if ((float)r[0] >= midY) continue;
+            float y = r[0] * CELL;
+            if (y < 12.f) continue;
+            float cx = r[1] * CELL + r[2] * CELL / 2.f;
+            c.rect(cx, y / 2.f, 16.f, y, 102, 0.f, true);
+        }
+    }
+
+    // мягкие тени под нижними гранями
+    for (auto& r : edgeRuns(cells, 0, -1, true)) {
+        float len = (float)r[2];
+        c.rect(r[1] * CELL + len * CELL / 2.f, r[0] * CELL - 4.f, len * CELL, 8.f, 103, 0.f, true);
+    }
+    // тонкая нижняя линия и чёрточки-детали
+    outline(c, cells, 2.f, 101, 2);
+    for (auto& r : edgeRuns(cells, 0, 1, true)) {
+        c.rect(r[1] * CELL + 20.f, r[0] * CELL + CELL - 8.f, 14.f, 2.f, 101);
+    }
+}
+
+void drawMinimalGlow(Ctx& c, Cells const& cells) {
+    outline(c, cells, 16.f, 102, 15, -5.f);
+    outline(c, cells, 9.f,  104, 15, -2.f);
+    outline(c, cells, 2.f,  101, 15);
+    sparks(c, cells, 6.f, 16.f);
+}
+
+// ───────────── применение ─────────────
 
 int clearDeco(LevelEditorLayer* lel) {
     std::vector<GameObject*> old;
@@ -117,7 +300,7 @@ void applyStyle(int idx) {
 
     clearDeco(lel);
 
-    std::set<std::pair<int,int>> cells;
+    Cells cells;
     for (auto o : CCArrayExt<GameObject*>(lel->m_objects)) {
         if (o->m_zOrder == TAG_Z) continue;
         if (o->m_objectType != GameObjectType::Solid) continue;
@@ -131,55 +314,26 @@ void applyStyle(int idx) {
         return;
     }
 
-    Style st = makeStyle(idx);
-
+    // цветовые триггеры в начале уровня
     std::string trig;
     int i = 0;
-    for (auto& ch : st.chans) {
+    for (auto& ch : chansFor(idx)) {
         trig += fmt::format("1,899,2,-30,3,{},36,1,10,0,23,{},7,{},8,{},9,{},35,{},17,{};",
                             15 + 30 * i, ch.id, ch.c.r, ch.c.g, ch.c.b, ch.op, ch.blend ? 1 : 0);
         i++;
     }
     lel->createObjectsFromString(trig, true, true);
 
-    if (st.panel || st.diamond) {
-        std::vector<std::pair<int,int>> pts;
-        for (auto& c : cells) pts.push_back({c.second, c.first});
-        for (auto& r : mergeRuns(pts)) {
-            float cy = r[0] * CELL + CELL / 2.f;
-            if (st.panel) {
-                float cx = r[1] * CELL + r[2] * CELL / 2.f;
-                put(lel, cx, cy, r[2] - (1.f - st.panelScale), st.panelScale, st.panelCh);
-            }
-            if (st.diamond && r[2] >= 2) {
-                float dx = r[1] * CELL + CELL / 2.f;
-                put(lel, dx, cy, 0.35f, 0.35f, st.diamondCh, 45.f);
-            }
-        }
+    Ctx c{lel};
+    switch (idx) {
+        default:
+        case 0: drawModern(c, cells); break;
+        case 1: drawGlow(c, cells); break;
+        case 2: drawMinimal(c, cells); break;
+        case 3: drawMinimalGlow(c, cells); break;
     }
 
-    struct Dir { int bit, dx, dy; bool horiz; };
-    const Dir dirs[4] = { {1,0,1,true}, {2,0,-1,true}, {4,-1,0,false}, {8,1,0,false} };
-    for (auto& L : st.layers) {
-        for (auto& d : dirs) {
-            if (!(L.dirs & d.bit)) continue;
-            std::vector<std::pair<int,int>> pts;
-            for (auto& c : cells) {
-                if (cells.count({c.first + d.dx, c.second + d.dy})) continue;
-                pts.push_back(d.horiz ? std::make_pair(c.second, c.first)
-                                      : std::make_pair(c.first, c.second));
-            }
-            for (auto& r : mergeRuns(pts)) {
-                float len = (float)r[2];
-                float mid = r[1] * CELL + len * CELL / 2.f;
-                float edge = r[0] * CELL + CELL / 2.f + (CELL / 2.f - L.t / 2.f) * (d.horiz ? d.dy : d.dx);
-                if (d.horiz) put(lel, mid, edge, len, L.t / CELL, L.ch);
-                else         put(lel, edge, mid, L.t / CELL, len, L.ch);
-            }
-        }
-    }
-
-    Notification::create("Decor applied", NotificationIcon::Success)->show();
+    Notification::create(fmt::format("Decor applied ({} objects)", c.count), NotificationIcon::Success)->show();
 }
 
 // ───────────── UI в стиле MegaHack ─────────────
@@ -207,7 +361,6 @@ CCLabelBMFont* label(char const* text, char const* font, float scale, ccColor3B 
     return l;
 }
 
-// плоская «таблетка» с текстом по центру
 CCNode* pill(char const* text, float w, float h, ccColor3B bg, ccColor3B fg, float fontScale = 0.4f) {
     auto node = CCNode::create();
     node->setContentSize({w, h});
@@ -219,10 +372,7 @@ CCNode* pill(char const* text, float w, float h, ccColor3B bg, ccColor3B fg, flo
 }
 
 CCNode* makeRow(int idx, char const* name, char const* desc, float w, float h) {
-    Style st = makeStyle(idx);
-    ccColor3B accent = chanColor(st, st.chans.size() > 6 && idx == 1 ? 104 : 101, C_ACCENT);
-    if (idx == 1) accent = {0, 229, 255};
-    if (idx == 0) accent = chanColor(st, 102, C_ACCENT);
+    Pal pal = palFor(idx);
 
     auto node = CCNode::create();
     node->setContentSize({w, h});
@@ -231,19 +381,14 @@ CCNode* makeRow(int idx, char const* name, char const* desc, float w, float h) {
     bg->setPosition({w / 2, h / 2});
     node->addChild(bg);
 
-    auto bar = rounded(5.f, h - 14.f, accent);
+    auto bar = rounded(5.f, h - 14.f, pal.accent);
     bar->setPosition({10.f, h / 2});
     node->addChild(bar);
 
     node->addChild(label(name, "bigFont.fnt", 0.42f, C_TEXT, {0.f, 0.5f}, {22.f, h / 2 + 8.f}));
     node->addChild(label(desc, "chatFont.fnt", 0.55f, C_MUTED, {0.f, 0.5f}, {22.f, h / 2 - 9.f}));
 
-    // превью палитры: фон / блоки / акцент
-    ccColor3B sw[3] = {
-        chanColor(st, 1000, C_ROW),
-        chanColor(st, 1004, C_ROW),
-        idx == 0 ? chanColor(st, 102, C_ACCENT) : chanColor(st, 101, C_ACCENT)
-    };
+    ccColor3B sw[3] = { pal.bg, pal.block, pal.accent };
     for (int i = 0; i < 3; i++) {
         auto ring = rounded(16.f, 16.f, {70, 70, 90});
         ring->setPosition({w - 56.f + i * 18.f, h / 2});
@@ -261,7 +406,6 @@ protected:
         constexpr float W = 300.f, H = 292.f;
         if (!Popup::init(W, H)) return false;
 
-        // убираем стандартный GD-фон и кнопку закрытия
         if (m_bgSprite) m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
@@ -269,7 +413,6 @@ protected:
         panel->setPosition({W / 2, H / 2});
         m_mainLayer->addChild(panel, -1);
 
-        // шапка
         m_mainLayer->addChild(label("AUTO DECORATOR", "bigFont.fnt", 0.5f, C_TEXT, {0.f, 0.5f}, {16.f, H - 20.f}));
         m_mainLayer->addChild(label("pick a style", "chatFont.fnt", 0.55f, C_MUTED, {0.f, 0.5f}, {16.f, H - 36.f}));
         auto line = rounded(W - 32.f, 3.f, C_ACCENT);
@@ -280,19 +423,17 @@ protected:
         menu->setPosition({0.f, 0.f});
         m_mainLayer->addChild(menu);
 
-        // кнопка закрытия
         auto closeBtn = CCMenuItemSpriteExtra::create(
             pill("X", 24.f, 24.f, {40, 40, 56}, C_TEXT, 0.4f), this, menu_selector(StylePopup::onCloseBtn));
         closeBtn->setPosition({W - 20.f, H - 22.f});
         menu->addChild(closeBtn);
 
-        // ряды стилей
         char const* names[4] = {"MODERN", "GLOW", "MINIMALISM", "MINIMAL + GLOW"};
         char const* descs[4] = {
-            "Light bg, navy blocks, lilac accent",
-            "Neon outlines on deep violet",
-            "Flat grey, thin lines",
-            "Thin white outline + soft glow"
+            "Navy panels, tabs, lilac accent",
+            "Neon halo, sparks, light beams",
+            "Flat grey, pillars, soft shadows",
+            "Thin white line + soft glow"
         };
         float rowW = W - 32.f, rowH = 42.f;
         for (int i = 0; i < 4; i++) {
@@ -303,7 +444,6 @@ protected:
             menu->addChild(btn);
         }
 
-        // снять декор
         auto clr = CCMenuItemSpriteExtra::create(
             pill("REMOVE DECO", rowW, 30.f, {64, 26, 36}, {255, 110, 130}, 0.38f),
             this, menu_selector(StylePopup::onStyle));
