@@ -1,0 +1,143 @@
+#pragma once
+#include "palette.hpp"
+
+namespace {
+
+uint32_t hsh(uint32_t a, uint32_t b) {
+    uint32_t h = a * 374761393u + b * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+float rnd(int a, int b) { return (hsh((uint32_t)a, (uint32_t)b) & 0xFFFF) / 65535.f; }
+
+struct Ctx {
+    LevelEditorLayer* lel;
+    int count = 0;
+    int cap = 12000;
+
+    void rect(float x, float y, float w, float h, int ch, float rot = 0.f, bool back = false) {
+        if (count >= cap) return;
+        auto obj = lel->createObject(1, ccp(x, y), false);
+        if (!obj) return;
+        count++;
+        obj->updateCustomScaleX(w / CELL);
+        obj->updateCustomScaleY(h / CELL);
+        if (rot != 0.f) obj->setRotation(rot);
+        obj->m_zOrder = TAG_Z;
+        if (back) obj->m_zLayer = ZLayer::B4;
+        obj->m_isNoTouch = true;
+        if (obj->m_baseColor) obj->m_baseColor->m_colorID = ch;
+    }
+
+    void disc(float x, float y, float r, int ch) {
+        float h = std::max(3.f, r / 7.f);
+        for (float yy = -r + h / 2.f; yy < r; yy += h) {
+            float w = 2.f * std::sqrt(std::max(0.f, r * r - yy * yy));
+            if (w < 1.f) continue;
+            rect(x, y + yy, w, h + 0.6f, ch, 0.f, true);
+        }
+    }
+
+    void ring(float x, float y, float r, float t, int ch) {
+        int n = std::clamp((int)std::ceil(r / 3.f), 12, 48);
+        float seg = 2.f * PI * r / n + 1.5f;
+        for (int i = 0; i < n; i++) {
+            float a = 2.f * PI * i / n;
+            float deg = a * 180.f / PI;
+            rect(x + r * std::cos(a), y + r * std::sin(a), seg, t, ch, -(deg + 90.f), true);
+        }
+    }
+
+    void dots(float x, float y, float r, int n, float size, int ch, float phase, int seed) {
+        for (int i = 0; i < n; i++) {
+            float a = phase + 2.f * PI * i / n;
+            float s = size * (0.55f + 0.9f * rnd(i, seed));
+            rect(x + r * std::cos(a), y + r * std::sin(a), s, s, ch, 45.f, true);
+        }
+    }
+
+    void orb(float x, float y, float r, int c1, int c2, int c3) {
+        disc(x, y, r, c1);
+        disc(x, y, r * 0.68f, c2);
+        disc(x, y, r * 0.36f, c3);
+    }
+};
+
+std::vector<std::array<int,3>> mergeRuns(std::vector<std::pair<int,int>> pts) {
+    std::sort(pts.begin(), pts.end());
+    std::vector<std::array<int,3>> runs;
+    for (auto& p : pts) {
+        if (!runs.empty()) {
+            auto& r = runs.back();
+            if (r[0] == p.first && r[1] + r[2] == p.second) { r[2]++; continue; }
+        }
+        runs.push_back({p.first, p.second, 1});
+    }
+    return runs;
+}
+
+std::vector<std::array<int,3>> edgeRuns(Cells const& cells, int dx, int dy, bool horiz) {
+    std::vector<std::pair<int,int>> pts;
+    for (auto& c : cells) {
+        if (cells.count({c.first + dx, c.second + dy})) continue;
+        pts.push_back(horiz ? std::make_pair(c.second, c.first) : std::make_pair(c.first, c.second));
+    }
+    return mergeRuns(pts);
+}
+
+// mask: 1=верх 2=низ 4=лево 8=право; inset > 0 внутрь, < 0 наружу
+void outline(Ctx& c, Cells const& cells, float t, int ch, int mask, float inset = 0.f, bool back = false) {
+    struct D { int bit, dx, dy; bool h; };
+    static const D ds[4] = { {1,0,1,true}, {2,0,-1,true}, {4,-1,0,false}, {8,1,0,false} };
+    for (auto& d : ds) {
+        if (!(mask & d.bit)) continue;
+        for (auto& r : edgeRuns(cells, d.dx, d.dy, d.h)) {
+            float len = (float)r[2];
+            float mid = r[1] * CELL + len * CELL / 2.f;
+            float off = (CELL / 2.f - t / 2.f - inset) * (float)(d.h ? d.dy : d.dx);
+            float edge = r[0] * CELL + CELL / 2.f + off;
+            if (d.h) c.rect(mid, edge, len * CELL, t, ch, 0.f, back);
+            else     c.rect(edge, mid, t, len * CELL, ch, 0.f, back);
+        }
+    }
+}
+
+bool has(Cells const& cells, int x, int y) { return cells.count({x, y}) > 0; }
+
+void sparks(Ctx& c, Cells const& cells, float size, float halo) {
+    for (auto& p : cells) {
+        if ((p.first * 31 + p.second * 17) & 1) continue;
+        bool t = !has(cells, p.first, p.second + 1), b = !has(cells, p.first, p.second - 1);
+        bool l = !has(cells, p.first - 1, p.second), r = !has(cells, p.first + 1, p.second);
+        auto at = [&](bool right, bool top) {
+            float x = p.first * CELL + (right ? CELL - 2.f : 2.f);
+            float y = p.second * CELL + (top ? CELL - 2.f : 2.f);
+            c.rect(x, y, halo, halo, 114, 45.f);
+            c.rect(x, y, size, size, 101, 45.f);
+        };
+        if (t && r) at(true, true);
+        if (t && l) at(false, true);
+        if (b && r) at(true, false);
+        if (b && l) at(false, false);
+    }
+}
+
+void extents(Cells const& cells, int& minX, int& maxX, int& minY, int& maxY) {
+    minX = minY = INT_MAX; maxX = maxY = INT_MIN;
+    for (auto& p : cells) {
+        minX = std::min(minX, p.first);  maxX = std::max(maxX, p.first);
+        minY = std::min(minY, p.second); maxY = std::max(maxY, p.second);
+    }
+}
+
+void beams(Ctx& c, Cells const& cells, int ch) {
+    int minX, maxX, minY, maxY; extents(cells, minX, maxX, minY, maxY);
+    float cy = (minY + maxY) / 2.f * CELL + CELL / 2.f;
+    int k = 0;
+    for (float x = minX * CELL; x <= (maxX + 1) * CELL; x += 210.f, k++) {
+        float w = 24.f + (k % 3) * 18.f;
+        c.rect(x, cy, w, 900.f, ch, 28.f + (k % 2) * 6.f, true);
+    }
+}
+
+} // namespace
