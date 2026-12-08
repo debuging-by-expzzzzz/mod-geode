@@ -146,9 +146,10 @@ void applyStyle(int idx) {
     Notification::create("Декор применён!", NotificationIcon::Success)->show();
 }
 
-class StylePopup : public Popup<> {
+class StylePopup : public Popup {
 protected:
-    bool setup() override {
+    bool init() {
+        if (!Popup::init(240.f, 230.f)) return false;
         this->setTitle("Auto Decorator");
         auto menu = CCMenu::create();
         menu->setContentSize({200.f, 160.f});
@@ -170,7 +171,7 @@ protected:
 public:
     static StylePopup* create() {
         auto ret = new StylePopup();
-        if (ret->initAnchored(240.f, 230.f)) { ret->autorelease(); return ret; }
+        if (ret->init()) { ret->autorelease(); return ret; }
         delete ret;
         return nullptr;
     }
